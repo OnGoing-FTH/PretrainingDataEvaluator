@@ -1,0 +1,43 @@
+# 参数说明：Stage 0–2 产物与审查图集
+
+本目录先说明**数据如何被处理、在哪一步分流、结果交给谁**，再提供文件和字段供追溯。每个 Stage 的详细工作流写在各自文档开头；下文路径均相对项目根目录。
+
+| 阶段 | 字段与产物说明 | 默认机器产物目录 | 默认报告目录 |
+|---|---|---|---|
+| Stage 0：几何及 Proto 风险 | [stage0.md](stage0.md) | `outputs/artifacts/stage0/` | `outputs/reports/stage0/` |
+| Stage 1：OK 参考与 CLS 距离 | [stage1.md](stage1.md) | `outputs/artifacts/stage1/` | `outputs/reports/stage1/` |
+| Stage 2：实例 Patch 指标与探针特征 | [stage2.md](stage2.md) | `outputs/artifacts/stage2/` | `outputs/reports/stage2/` |
+
+## 总工作流：原始数据如何走到人工复核
+
+```text
+原图 ＋ 原标注
+  → Stage 0：得到实例几何和训练尺度留存风险
+  → Stage 1：用整图 CLS 建立 OK 参考域，做簇内局部 CLS 标定与判断
+  → Stage 2：结合 Stage 0 几何和 Stage 1 参考域，重算簇内 Patch 证据
+      ├─ 实例流 → 弱异常／粗标／错位等复核线索 → 图集 1、3，辅助图集 4
+      └─ 实例与同簇 Audit 局部池化 → 分组五折折外预测 → 图集 2
+  → 人工查图与记录结论（当前流水线不改写标注）
+```
+
+图集 4 以 Stage 0 的几何证据为主，图集 2 使用局部正负样本特征。
+
+## 图集的输入与输出
+
+下表的 Stage 文件名位于对应 `outputs/artifacts/stage*/` 内。Guidance 输出文件名位于 `outputs/artifacts/guidance/` 或 `outputs/reports/guidance/`。
+
+| 图集 | 输入产物与用途 | 输出 |
+|---|---|---|
+| **1：疑似过标／虚标** | Stage 0 `instances.json` 以 `risk.level` 排除 `high/critical`；Stage 1 `instance_queries.json` 选 `normal/warning` 且簇归属明确的实例，提供中位数 OK 对照；Stage 2 `instance_anomaly_metrics.json` 要求 `suspected_weak_annotation`，按 `mask_normal_pixel_ratio − mask_mean_anomaly` 降序。 | **已接入**。`guidance_overlabel.json` 和 `01_overlabel.html`；低异常不能证明虚标。 |
+| **2：灰区对齐** | Stage 2 `local_probe_samples.json` 与 `local_probe_vectors.npz` 提供共享权重池化后的局部正负样本。按原图内容哈希分组做五折逻辑回归；每个样本使用未见过该组的模型生成折外分数。复核区 `[0.40,0.60]` 按分数升序；缺陷对照按类别选取分数 `>0.60` 的前 3 张，不足 3 张则按实际数量展示；OK 对照从复核区以外固定种子随机抽取同等数量，优先选不同原图。 | **已接入**。`guidance_gray_zone.json` 和 `02_gray_zone.html`；分数未经概率校准，不自动改标。 |
+| **3：粗标／多点／边界错位** | 用 Stage 0 实例原图和 Polygon、Stage 1 对照元数据；从 Stage 2 `instance_anomaly_metrics.json` 取粗标/多点或边界错位的并集。按 `max(低异常比例, 外环均值−内环均值, min(高异常连通域数/3, 1))` 降序。 | **已接入**。`guidance_mask_quality.json` 和 `03_mask_quality.html`；同一实例多条规则只计一次。 |
+| **4：Proto 风险 × 视觉证据** | 以 Stage 0 `instances.json` 的 Proto 风险原因筛选、`risk.score` 排序；按 `source_size` 和 `polygon_points` 重绘原 Mask 与恢复 Mask；Stage 1 等级、Stage 2 视觉强/弱仅作补充，缺少视觉证据仍保留 Proto 候选。 | **已接入**。`guidance_proto_visual_joint.json` 和 `04_proto.html`；不以视觉信号强弱改变 Proto 判定。 |
+
+## 如何追溯一张审查卡
+
+1. **实例卡（图集 1、3、4）**：用 `instance_id` 查 `outputs/artifacts/guidance/evidence_index.json`。该索引把三阶段记录组成 `stage0`、`stage1`、`stage2` 三段；缺失段为 `null`。新版生成时校验重复 ID 及跨阶段的图片/类别、Polygon 和簇参考一致性。
+2. **灰区样本（图集 2）**：按 `image_path` 定位原图，按 `query_tile` 定位局部，`instance_id` 指向生成这一正负样本对的实例；两条样本以各自原图内容归组。页面只展示局部图、缺陷分数、来源类型和文件名；配对信息留在 JSON 中。
+3. **看证据来源**：图集 1/3 的热图从 Stage 2 已发布面板复用，未发布或无法对齐时不补算；右侧中位数 OK Tile 是实图对照，不是全部参考中的唯一计分对象。图集 4 的 PNG 是几何模拟渲染，不是模型预测。
+4. **区分数量和范围**：Guidance 的 `summary.json` 给出全量候选数；`--top-n` 只限制显示。图集间可出现同一实例，不能把跨页计数相加成错误总数。机器产物为 JSON/NPZ，人工产物为 HTML/SVG/PNG；没有 CSV，也不写回标注。
+
+报告入口：`outputs/reports/guidance/index.html`。

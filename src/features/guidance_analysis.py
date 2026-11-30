@@ -1,4 +1,4 @@
-"""混合 KNN 与按重复图分组的折外线性探针。"""
+"""按重复图分组的折外线性探针。"""
 from __future__ import annotations
 
 import hashlib
@@ -38,14 +38,3 @@ def grouped_probe(vectors, targets, groups, folds=5):
     if not np.isfinite(probabilities).all():
         raise ValueError('Incomplete out-of-fold predictions')
     return probabilities, assignments, evidence
-
-
-def mixed_ok_ratio(queries, pool, targets, query_groups, pool_groups, k=15):
-    ratios = []
-    for vector, group in zip(queries, query_groups):
-        scores = pool @ vector
-        scores[pool_groups == group] = -np.inf
-        eligible = np.flatnonzero(np.isfinite(scores))
-        nearest = eligible[np.argsort(scores[eligible])[-k:]]
-        ratios.append(float((targets[nearest] == 0).mean()))
-    return np.asarray(ratios)

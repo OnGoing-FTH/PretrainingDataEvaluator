@@ -1,14 +1,15 @@
 import numpy as np
 
-from src.features.patch_bank import score_patch_features
+from src.features.paired_patch import build_mean_reference_patch, score_query_against_mean_reference
 
 
-def test_patch_score_is_zero_for_matching_normalized_prototype():
-    prototype = np.zeros((2, 2, 3), dtype=np.float32)
-    prototype[..., 0] = 1.0
-    queries = prototype[None, ...].copy()
+def test_patch_score_equals_mean_of_paired_cosine_distances():
+    refs = np.array([[[[1., 0.]]], [[[0., 1.]]]], dtype=np.float32)
 
-    scores = score_patch_features(queries, prototype)
+    class Extractor:
+        def iter_bgr_batches_with_patches(self, tiles):
+            yield None, refs[:1]
+            yield None, refs[1:]
 
-    assert scores.shape == (1, 2, 2)
-    assert np.allclose(scores, 0.0)
+    mean = build_mean_reference_patch(Extractor(), [None, None])
+    assert np.allclose(score_query_against_mean_reference(refs[0], mean), [[.5]])

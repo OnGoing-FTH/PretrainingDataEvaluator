@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""执行 Stage 2：DINOv2 Patch 异常图与双流数据审查。"""
+"""执行 Stage 2：DINOv2 实例 Patch 数据审查。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from src.reports.stage2_report import write_stage2_reports
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="YOLO-Seg Stage 2: DINOv2 Patch anomaly dual-stream audit")
+    parser = argparse.ArgumentParser(description="YOLO-Seg Stage 2: DINOv2 instance Patch audit")
     parser.add_argument("--input-dir", type=Path, default=ROOT / "data")
     parser.add_argument("--config", type=Path, default=ROOT / "configs" / "stage2.json")
     parser.add_argument("--report-dir", type=Path, default=ROOT / "outputs" / "reports" / "stage2")
@@ -32,10 +32,10 @@ def main() -> int:
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     records, _ = run_stage0(args.input_dir, target_size=832, proto_stride=4)
-    summary, artifacts = run_stage2(args.input_dir, records, config, args.stage1_artifact_dir)
+    summary, artifacts = run_stage2(records, config, args.stage1_artifact_dir)
     top_n = args.top_n if args.top_n is not None else config["reports"]["top_n"]
     write_stage2_reports(summary, artifacts, args.report_dir, args.artifact_dir, top_n)
-    print(f"Stage 2 complete: {summary['instance_count']} instances, {summary['missing_annotation_candidates']} missing-label candidates, {summary['ok_contamination_candidates']} OK contamination candidates.")
+    print(f"Stage 2 complete: {summary['instance_count']} instances, {summary['probe_sample_count']} local probe samples.")
     print(f"HTML report: {args.report_dir / 'index.html'}")
     return 0
 

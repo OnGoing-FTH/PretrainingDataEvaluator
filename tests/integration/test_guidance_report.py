@@ -11,8 +11,12 @@ def test_empty_guidance_publishes_only_current_pages(tmp_path):
     result = write_guidance_135([], [], [], tmp_path, tmp_path, 100)
     assert result['instances'] == 0
     assert {p.name for p in tmp_path.glob('*.html')} == {
-        'index.html', '01_overlabel.html', '03_mask_quality.html', '05_proto.html',
+        'index.html', '01_overlabel.html', '02_gray_zone.html', '03_mask_quality.html', '04_proto.html',
     }
+    index = (tmp_path / 'index.html').read_text(encoding='utf-8')
+    assert '疑似漏标' not in index
+    assert '本页只编排' not in index
+    assert 'missing_annotation_status' not in result
     assert not list(tmp_path.rglob('*.csv'))
 
 
@@ -40,17 +44,34 @@ def test_joint_rules_and_gallery_limits(tmp_path):
     source_report = tmp_path / 'stage2'
     (source_report / 'samples').mkdir(parents=True)
     cv2.imwrite(str(source_report / 'samples/fixed_0_heat.png'), np.zeros((448, 448, 3), dtype=np.uint8))
-    (source_report / 'suspected_overlabel_gallery.html').write_text(
-        "<article><small>fixed:0</small><img src='samples/fixed_0_heat.png'></article>", encoding='utf-8')
+    (source_report / 'instance_panels.json').write_text(json.dumps({'fixed:0': {'heat': 'samples/fixed_0_heat.png'}}), encoding='utf-8')
     report, artifacts = tmp_path / 'report', tmp_path / 'artifacts'
-    summary = write_guidance_135(records, queries, metrics[::-1], report, artifacts, 1,
-                                 image_root=tmp_path, stage2_report_dir=source_report)
+    probe = {'core_count': 2, 'samples': [dict(instance_id='fixed:0', target=0, probability=.4095,
+                                             core_gray=True, query_tile=tile, image_path='source.png'),
+                                         dict(instance_id='fixed:1', target=1, probability=.91,
+                                              core_gray=False, query_tile=tile, image_path='source.png'),
+                                         dict(instance_id='fixed:2', target=1, probability=.55,
+                                              core_gray=True, query_tile=tile, image_path='source.png')]}
+    summary = write_guidance_135(records, queries, metrics[::-1], report, artifacts, 2,
+                                 image_root=tmp_path, stage2_report_dir=source_report, probe=probe)
+    gray = (report / '02_gray_zone.html').read_text(encoding='utf-8')
+    assert '缺陷分数：0.4095' in gray
+    assert '原始 OK 图复核' in gray and '原始缺陷图复核' in gray
+    assert '类别：样本' in gray
+    ok_crop = cv2.imread(str(report / 'samples/gray_review_ok_0.png'))
+    defect_crop = cv2.imread(str(report / 'samples/gray_defect_0_0.png'))
+    assert not ok_crop.any()
+    review_crop = cv2.imread(str(report / 'samples/gray_review_defect_0.png'))
+    assert np.any(np.all(defect_crop == [0, 255, 255], axis=-1))
+    assert np.any(np.all(review_crop == [0, 255, 255], axis=-1))
+    assert '验证折' not in gray and '请核对' not in gray
+    assert '这页用来做什么' not in gray
     assert summary['overlabel_candidates'] == 1
     assert summary['mask_quality_candidates'] == 3  # overlapping rules count once per instance
     assert summary['proto_visual_joint_candidates'] == 1
     assert '../stage2/samples/fixed_0_heat.png' in (report / '01_overlabel.html').read_text()
-    assert '共 3 个候选，展示 1 个' in (report / '03_mask_quality.html').read_text()
-    assert '100.0%' not in (report / '05_proto.html').read_text()
+    assert '共 3 个候选，展示 2 个' in (report / '03_mask_quality.html').read_text()
+    assert '100.0%' not in (report / '04_proto.html').read_text()
     evidence = json.loads((artifacts / 'evidence_index.json').read_text())
     assert evidence['fixed:2']['stage0']['risk']['level'] == 'high'
     with pytest.raises(ValueError, match='证据不一致'):
@@ -65,4 +86,4 @@ def test_proto_can_be_reported_without_visual_evidence(tmp_path):
     result = write_guidance_135([record], [], [], tmp_path, tmp_path, 10)
     assert result['without_stage2'] == 1
     assert result['proto_visual_joint_candidates'] == 1
-    assert '未评估' in (tmp_path / '05_proto.html').read_text()
+    assert '未评估' in (tmp_path / '04_proto.html').read_text()

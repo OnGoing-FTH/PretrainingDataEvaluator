@@ -31,9 +31,9 @@ def main() -> int:
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
     stage0_records, _ = run_stage0(args.input_dir, target_size=832, proto_stride=4)
-    queries, summary, bank_vectors, bank_metadata = run_stage1(args.input_dir, stage0_records, config)
+    queries, summary, bank_metadata = run_stage1(args.input_dir, stage0_records, config)
     top_n = args.top_n if args.top_n is not None else config["reports"]["top_n"]
-    write_stage1_reports(queries, summary, bank_vectors, bank_metadata, args.report_dir, args.artifact_dir, top_n)
+    write_stage1_reports(queries, summary, bank_metadata, args.report_dir, args.artifact_dir, top_n)
     bank_images = sum(cluster["bank_images"] for cluster in summary["cluster_splits"].values())
     audit_images = sum(cluster["audit_images"] for cluster in summary["cluster_splits"].values())
     print(f"Stage 1 complete: {summary['clustering']['selected_k']} OK clusters, {bank_images} OK_Bank images, {audit_images} OK_Audit images, {summary['instance_queries']} ROI queries.")

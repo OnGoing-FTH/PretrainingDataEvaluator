@@ -7,10 +7,8 @@ import cv2
 
 RISK_COLORS={"high":"#b91c1c","warning":"#ca8a04","normal":"#15803d"}
 
-def write_stage1_reports(queries:list[dict[str,Any]],summary:dict[str,Any],bank_vectors:object,bank_metadata:list[dict[str,Any]],report_dir:Path,artifact_dir:Path,top_n:int)->None:
+def write_stage1_reports(queries:list[dict[str,Any]],summary:dict[str,Any],bank_metadata:list[dict[str,Any]],report_dir:Path,artifact_dir:Path,top_n:int)->None:
  report_dir.mkdir(parents=True,exist_ok=True); artifact_dir.mkdir(parents=True,exist_ok=True)
- import numpy as np
- np.savez_compressed(artifact_dir/"ok_bank_vectors.npz",vectors=bank_vectors)
  (artifact_dir/"ok_bank_metadata.json").write_text(json.dumps(bank_metadata,ensure_ascii=False,indent=2),encoding="utf-8")
  (artifact_dir/"stage1_summary.json").write_text(json.dumps(summary,ensure_ascii=False,indent=2),encoding="utf-8")
  (artifact_dir/"instance_queries.json").write_text(json.dumps(queries,ensure_ascii=False,indent=2),encoding="utf-8")

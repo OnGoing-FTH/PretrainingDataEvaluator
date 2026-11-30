@@ -410,14 +410,14 @@ outputs/reports/stage1/
 outputs/artifacts/stage1/
 ├── stage1_summary.json
 ├── instance_queries.json
-├── ok_bank_metadata.json
-└── ok_bank_vectors.npz
+└── ok_bank_metadata.json
 ```
 
 - `stage1_summary.json`：聚类候选分数、K、簇切分、簇级阈值、总计数；
 - `instance_queries.json`：每个实例的簇归属、同位置距离统计、代表 OK Tile 和最终等级；
-- `ok_bank_metadata.json`：Bank 图与 Audit 评分追溯信息；
-- `ok_bank_vectors.npz`：压缩的向量矩阵。
+- `ok_bank_metadata.json`：Bank 图与 Audit 评分追溯信息。
+
+整图 CLS 仅在运行时用于分簇和簇指派，不单独导出。
 
 项目不生成 CSV。
 
@@ -470,6 +470,4 @@ Stage 2 将使用 `32 × 32 × 768` DINO Patch Token 特征，构建像素级异
 
 - Polygon Mask 加权池化；
 - Mask 内外/环带差异；
-- 粗标、错位、一框包多点分析；
-- 已标注区域屏蔽后的无标注异常扫描；
-- 更细粒度的虚标与漏标证据。
+- 疑似虚标、粗标、错位与一框包多点的实例级证据。

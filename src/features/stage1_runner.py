@@ -18,7 +18,7 @@ from .ok_selection import discover_ok_images, split_ok_images
 from .threshold_calibration import calibrate_thresholds, classify_distance
 
 
-def run_stage1(input_dir: Path, stage0_records: list[dict[str, Any]], config: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], np.ndarray, list[dict[str, Any]]]:
+def run_stage1(input_dir: Path, stage0_records: list[dict[str, Any]], config: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
     """以 OK 聚类定义视觉域，在簇内同位置进行 Audit 标定和实例评分。"""
     extractor = DinoV2Extractor(DinoV2Settings(**config["feature"]))
     ok_images = discover_ok_images(input_dir)
@@ -41,7 +41,6 @@ def run_stage1(input_dir: Path, stage0_records: list[dict[str, Any]], config: di
     thresholds, audit_scores, bank_metadata = _calibrate_clusters(extractor, bank_by_cluster, audit_by_cluster, config)
     image_assignments = _assign_non_ok_images(stage0_records, extractor, centers)
     queries = _build_instance_queries(stage0_records, image_assignments, extractor, bank_by_cluster, thresholds, config)
-    all_bank_vectors = extractor.embed_global_bgr_images(read_bgr(path) for paths in bank_by_cluster.values() for path in paths)
     summary = {
         "stage": "stage1",
         "ok_selection_rule": "Images whose paired LabelMe JSON contains no valid polygon are treated as OK.",
@@ -57,7 +56,7 @@ def run_stage1(input_dir: Path, stage0_records: list[dict[str, Any]], config: di
         "query_risk_counts": {level: sum(query["stage1_risk"] == level for query in queries) for level in ("high", "warning", "normal")},
     }
     bank_metadata.extend({"kind": "audit_score", **score} for score in audit_scores)
-    return queries, summary, all_bank_vectors, bank_metadata
+    return queries, summary, bank_metadata
 
 
 def _hash_groups(images: list[Path]) -> dict[str, list[Path]]:

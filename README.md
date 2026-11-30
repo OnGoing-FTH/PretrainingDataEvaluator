@@ -18,7 +18,7 @@
 | 图集 | 目标问题 | 主要判定依据 |
 | --- | --- | --- |
 | 图集 1：疑似过标 / 虚标 | 标注内容与正常背景无明显差异 | Mask 内异常弱、特征空间邻近 OK |
-| 图集 2：灰区对齐与拆类 | 类间边界模糊、单类内部形态混杂 | 线性探针灰区、UMAP 和 HDBSCAN 子聚类 |
+| 图集 2：灰区对齐 | OK／NG 判定边界模糊 | 五折逻辑回归折外分数，核心灰区 0.40–0.60 |
 | 图集 3：粗框 / 一框包多点 / 错位 | Polygon 包含过多背景或边界错位 | 内部背景污染率、内外环带异常落差 |
 | 图集 4：疑似漏标扫雷 | 标注区域外存在显著异常区域 | 屏蔽已标注区域后的异常连通域检测 |
 | 图集 5：Proto 1/4 消失 / 断裂预警 | 小目标在分割原型尺寸下不可学习 | 下采样 IoU、非零像素数、连通域断裂 |
@@ -43,7 +43,7 @@
 ├── scripts/              # 命令行和 CI 执行入口
 ├── src/
 │   ├── calibration/      # OK_Bank、Faiss 与动态阈值标定
-│   ├── engines/          # Mask 纯度、漏标扫描、聚类和线性探针引擎
+│   ├── engines/          # Mask 纯度、漏标扫描和线性探针引擎
 │   ├── features/         # DINOv2 模型加载、切片和双流特征提取
 │   ├── geometry/         # 多边形、BBox 与 Proto 1/4 几何预检
 │   ├── pipeline/         # 端到端流程编排
@@ -100,7 +100,7 @@ python scripts/run_stage2.py --input-dir data --top-n 100
 python scripts/run_guidance.py --top-n 100
 ```
 
-入口为 `outputs/reports/guidance/index.html`。新版覆盖图集 1（疑似虚标）、图集 3（粗标/多点/边界错位）、图集 5（Proto 风险 × 视觉证据）；图集 2、4 待独立迁移，旧页不从新版首页链接。
+入口为 `outputs/reports/guidance/index.html`。新版覆盖图集 1（疑似虚标）、图集 3（粗标/多点/边界错位）、图集 5（Proto 风险 × 视觉证据）；图集 2 [仅保留灰区线性探针方案](docs/architecture/Stage2.md)，尚未接入新版生成流程；图集 4 待独立迁移。旧页不从新版首页链接。
 
 Guidance 按 `instance_id` 联结 Stage 0–2 的 JSON，不运行 DINOv2、不重建 Bank，也不修改标注。实例页只复用 Stage 2 当前图集实际发布且对齐可信的热图，缺失或无法对齐时明确标记；中位数 OK Tile 仅供对照。自定义 Stage 2 报告路径可使用 `--stage2-report-dir`。`--top-n` 只限制 HTML 展示，完整候选、`evidence_index.json` 和 `summary_135.json` 写入 `outputs/artifacts/guidance/`，无 CSV。
 

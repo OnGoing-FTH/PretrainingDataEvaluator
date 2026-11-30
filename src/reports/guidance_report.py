@@ -250,7 +250,7 @@ def _write_proto(records, items, path, top_n):
 
 def _write_index(summary: dict[str, Any], path: Path) -> None:
     rows = [("01_overlabel.html", "图集 1：疑似过标 / 虚标", summary["overlabel_candidates"]), ("03_mask_quality.html", "图集 3：粗标 / 多点 / 错位", summary["mask_quality_candidates"]), ("05_proto.html", "图集 5：Proto 风险 × 视觉证据", summary["proto_visual_joint_candidates"])]
-    body = "<p>本次升级仅更新图集 1、3、5；图集 2（灰区/拆类）与图集 4（漏标）将另行按新版分簇语义重构，旧版结果不再作为新入口。</p><table><thead><tr><th>图集</th><th>候选数</th></tr></thead><tbody>" + "".join(f"<tr><td><a href='{name}'>{title}</a></td><td>{count}</td></tr>" for name, title, count in rows) + "</tbody></table>"
+    body = "<p>本次升级仅更新图集 1、3、5；图集 2 仅保留五折线性探针灰区方案，尚未接入新版生成流程；图集 4（漏标）待独立迁移。</p><table><thead><tr><th>图集</th><th>候选数</th></tr></thead><tbody>" + "".join(f"<tr><td><a href='{name}'>{title}</a></td><td>{count}</td></tr>" for name, title, count in rows) + "</tbody></table>"
     _shell("新版 Guidance 图集：1 / 3 / 5", body, path)
 
 

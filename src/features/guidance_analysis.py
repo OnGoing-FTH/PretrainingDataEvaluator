@@ -1,4 +1,4 @@
-"""五大图集的混合 KNN、按重复图分组的折外探针与类别子聚类。"""
+"""混合 KNN 与按重复图分组的折外线性探针。"""
 from __future__ import annotations
 
 import hashlib
@@ -49,30 +49,3 @@ def mixed_ok_ratio(queries, pool, targets, query_groups, pool_groups, k=15):
         nearest = eligible[np.argsort(scores[eligible])[-k:]]
         ratios.append(float((targets[nearest] == 0).mean()))
     return np.asarray(ratios)
-
-
-def cluster_classes(records, vectors, ok_vectors, alpha=0.3):
-    import umap
-    import hdbscan
-
-    output = []
-    for label in sorted({item['label'] for item in records}):
-        indices = [i for i, item in enumerate(records) if item['label'] == label]
-        if len(indices) < 10:
-            output.append({'label': label, 'status': 'insufficient_samples', 'sample_count': len(indices)})
-            continue
-        geometry = np.asarray([[np.log1p(records[i]['geometry']['mask_area_px']), records[i]['geometry']['fill_ratio'], np.log1p(records[i]['geometry']['aspect_ratio']), records[i]['geometry']['convexity']] for i in indices])
-        features = np.column_stack([vectors[indices], alpha * StandardScaler().fit_transform(geometry)])
-        # UMAP 只用于显示，HDBSCAN 在原组合特征空间中聚类。
-        coordinates = umap.UMAP(n_neighbors=min(15, len(indices)-1), min_dist=0.1, random_state=42, n_jobs=1).fit_transform(features)
-        clusters = hdbscan.HDBSCAN(min_cluster_size=max(5, len(indices)//15), min_samples=3).fit_predict(features)
-        groups = []
-        for cluster in sorted(set(clusters)):
-            local = np.flatnonzero(clusters == cluster)
-            center = features[local].mean(axis=0)
-            representatives = local[np.argsort(np.linalg.norm(features[local]-center, axis=1))[:9]]
-            normal_distance = 1 - np.max(vectors[np.asarray(indices)[local]] @ ok_vectors.T, axis=1)
-            groups.append({'cluster': int(cluster), 'noise': bool(cluster == -1), 'sample_count': len(local), 'mean_fill_ratio': float(geometry[local, 1].mean()), 'mean_area_px': float(np.expm1(geometry[local, 0]).mean()), 'mean_nearest_ok_distance': float(normal_distance.mean()), 'representative_ids': [records[indices[j]]['instance_id'] for j in representatives]})
-        closest = min((g for g in groups if not g['noise']), key=lambda g:g['mean_nearest_ok_distance'], default=None)
-        output.append({'label': label, 'status': 'ok', 'indices': indices, 'coordinates': coordinates.tolist(), 'clusters': clusters.tolist(), 'groups': groups, 'nearest_ok_cluster': closest['cluster'] if closest else None})
-    return output

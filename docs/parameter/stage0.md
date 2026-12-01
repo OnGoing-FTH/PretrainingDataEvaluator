@@ -21,7 +21,22 @@
 1. 读取原图和标注。优先读取 LabelMe JSON；未发现 JSON 时支持 YOLO-Seg TXT，TXT 顶点从归一化坐标还原到原图像素坐标。每个 Polygon 对应一个实例。
 2. 在原图上检查顶点、越界、自交等问题，将 Polygon 栅格化为二值 Mask，计算紧致包围框、面积和形状指标。
 3. 将 Mask 按训练 Letterbox 等比缩放并填充至 `832×832`。将二值 Mask 用 OpenCV `INTER_AREA` 下采样至 `208×208`，以 `>=0.5` 二值化，再用最近邻恢复到 `832×832`。比较的是**同一训练画布**上的原 Mask 和还原 Mask，不是拿原始照片与 Proto 直接比较。
-4. 联合几何检查与 Proto 指标产出风险等级。配置见 [`configs/stage0.json`](../../configs/stage0.json)，判定见 `src/geometry/risk_rules.py`。
+4. 联合几何检查与 Proto 指标产出风险等级。[`configs/stage0.json`](../../configs/stage0.json) 仅供参考，CLI 不读取它。训练尺寸、步长由入口指定，规则默认值见 [`risk_rules.py`](../../src/geometry/risk_rules.py)。
+
+## 运行参数与固定规则
+
+```bash
+python scripts/run_stage0.py --input-dir data --top-n 100
+```
+
+| 参数或规则 | 默认值 | 生效范围 |
+|---|---|---|
+| `--input-dir` | `data/` | 标注与图片来源；默认优先使用 LabelMe JSON。 |
+| `--artifact-dir` / `--report-dir` | `outputs/artifacts/stage0/` / `outputs/reports/stage0/` | 分别指定机器产物和审查报告目录。 |
+| `--top-n` | `100` | 限制图集中按风险降序展示的实例数，不改变全量 JSON 和类别统计。 |
+| 训练尺寸 / Proto 步长 | `832×832` / `4` | CLI 固定，Proto 网格为 `208×208`。 |
+| Proto 风险 | `IoU < 0.35`、前景格 `< 4`、单连通变多连通 | 分别触发风险原因；是否进入 `high/critical` 由综合分决定。 |
+| 类别预警 | `(high + critical) / 类别实例总数 > 15%` | 只影响类别预警，不等于图集 4 的入选比例。 |
 
 ## 持久化产物
 

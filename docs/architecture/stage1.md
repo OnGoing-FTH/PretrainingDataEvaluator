@@ -20,7 +20,7 @@ Stage 1 **不做**以下任务：
 - 不产生像素级异常热图，也不能证明异常精确位于 Polygon 内；
 - 不替代 Stage 0 的 Proto 尺度可学习性检查。
 
-像素级 Patch Token、Mask 内外异常对比和无标注区域扫雷属于后续 Stage 2。
+[Stage 2](Stage2.md) 已实现实例级 Patch Token 和 Mask 内外异常对比；当前流水线不扫描无标注区域。
 
 ---
 
@@ -70,12 +70,12 @@ Stage 1 **不做**以下任务：
 
 实现：[`src/features/ok_selection.py`](../../src/features/ok_selection.py)。
 
-### 3.2 像素级重复图处理
+### 3.2 文件字节级去重
 
 OK 图使用文件字节的 SHA-256 建立重复组：
 
 ```text
-同一 SHA-256 = 完全相同的像素级副本。
+同一文件字节 SHA-256 归为一组；相同像素经不同编码保存可能仍归入不同组。
 ```
 
 切分规则：
@@ -87,7 +87,7 @@ OK 图使用文件字节的 SHA-256 建立重复组：
 这避免了以下泄露：
 
 ```text
-Audit 图 → 在 Bank 中存在完全相同副本 → 1-NN 距离接近 0 → 阈值虚低。
+Audit 图若在 Bank 中有完全相同的副本，该参考项会产生接近 0 的距离，可能拉低多参考均值和标定阈值。
 ```
 
 ### 3.3 当前真实数据的 OK 样本情况
@@ -95,7 +95,7 @@ Audit 图 → 在 Bank 中存在完全相同副本 → 1-NN 距离接近 0 → �
 | 指标 | 数值 |
 |---|---:|
 | OK 候选图片 | 227 |
-| 像素级唯一 OK 图像组 | 114 |
+| 文件字节级唯一 OK 图像组 | 114 |
 | 重复副本数 | 113 |
 | 最终 OK-Bank 代表图 | 91 |
 | 最终 OK-Audit 代表图 | 23 |
@@ -450,15 +450,9 @@ python scripts/run_stage1.py --input-dir data --top-n 100
 pytest -q
 ```
 
-当前测试结果：
+入口通过 `--config` 读取 `configs/stage1.json`，并从原始输入重新计算 Stage 0 实例几何，而不是读取 Stage 0 的 `instances.json`。参数和覆盖顺序见[参数索引](../parameter/README.md)。
 
-```text
-15 passed
-```
-
----
-
-## 12. 当前限制与后续 Stage 2
+## 12. 当前限制与 Stage 2 的衔接
 
 1. OK 图定义基于“无 Polygon”，若其中含漏标缺陷，OK-Bank 仍可能被污染；
 2. SHA-256 只能识别完全重复图，近重复图仍可能存在；
@@ -466,7 +460,7 @@ pytest -q
 4. 产品虽已对齐，但若未来出现机台几何偏移，应在同位置映射前增加配准；
 5. 小簇样本数量较少时，分位数阈值的统计稳定性会下降，应在报告中关注 `bank_support` 与 Audit 样本数。
 
-Stage 2 将使用 `32 × 32 × 768` DINO Patch Token 特征，构建像素级异常图，并引入：
+Stage 2 继承簇归属、裁剪位置和 Bank/Audit 名单，但使用 `32×32×768` DINO Patch Token 重新计算局部分数和簇级 Patch 阈值，提供：
 
 - Polygon Mask 加权池化；
 - Mask 内外/环带差异；

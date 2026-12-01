@@ -22,22 +22,46 @@
 
 图集 4 以 Stage 0 的几何证据为主，图集 2 使用局部正负样本特征。
 
+## 运行顺序与配置生效范围
+
+在项目根目录、已激活项目 Python 环境后运行：
+
+```bash
+python scripts/run_stage0.py --input-dir data
+python scripts/run_stage1.py --input-dir data
+python scripts/run_stage2.py --input-dir data
+python scripts/run_guidance.py
+```
+
+这是生成全套报告的顺序，不表示每个脚本都读取上一阶段的文件。只调整 Guidance 的展示数量时，可以复用已有阶段产物，仅重跑最后一条。
+
+| 入口 | 运行时参数与数据来源 |
+|---|---|
+| `scripts/run_stage0.py` | CLI 固定 `832×832`、步长 `4`；`--top-n` 默认 100。`configs/stage0.json` 仅作参数参考，入口没有 `--config`。 |
+| `scripts/run_stage1.py` | `--config` 默认 `configs/stage1.json`；从 `--input-dir` 重算 Stage 0 几何，不读取 Stage 0 JSON。 |
+| `scripts/run_stage2.py` | `--config` 默认 `configs/stage2.json`；从 `--input-dir` 重算 Stage 0 几何，从 `--stage1-artifact-dir` 读取 Stage 1 产物。 |
+| `scripts/run_guidance.py` | 读取 `--artifact-root` 下的三个阶段产物，并从 `--stage2-report-dir` 复用已发布的热图。`--top-n` 默认 100，允许 1–300。 |
+
+Stage 1/2 的 `--top-n` 覆盖配置中的 `reports.top_n`；`reports.formats` 不是格式开关，由各报告写出器决定实际产物。各阶段请使用同一份原图与标注，避免同一 `instance_id` 对应不同内容。
+
 ## 图集的输入与输出
+
+[图集入口、阅读顺序和复核建议](../architecture/guidance.md)。
 
 下表的 Stage 文件名位于对应 `outputs/artifacts/stage*/` 内。Guidance 输出文件名位于 `outputs/artifacts/guidance/` 或 `outputs/reports/guidance/`。
 
 | 图集 | 输入产物与用途 | 输出 |
 |---|---|---|
 | **1：疑似过标／虚标** | Stage 0 `instances.json` 以 `risk.level` 排除 `high/critical`；Stage 1 `instance_queries.json` 选 `normal/warning` 且簇归属明确的实例，提供中位数 OK 对照；Stage 2 `instance_anomaly_metrics.json` 要求 `suspected_weak_annotation`，按 `mask_normal_pixel_ratio − mask_mean_anomaly` 降序。 | **已接入**。`guidance_overlabel.json` 和 `01_overlabel.html`；低异常不能证明虚标。 |
-| **2：灰区对齐** | Stage 2 `local_probe_samples.json` 与 `local_probe_vectors.npz` 提供共享权重池化后的局部正负样本。按原图内容哈希分组做五折逻辑回归；每个样本使用未见过该组的模型生成折外分数。复核区 `[0.40,0.60]` 按分数升序；缺陷对照按类别选取分数 `>0.60` 的前 3 张，不足 3 张则按实际数量展示；OK 对照从复核区以外固定种子随机抽取同等数量，优先选不同原图。 | **已接入**。`guidance_gray_zone.json` 和 `02_gray_zone.html`；分数未经概率校准，不自动改标。 |
+| **2：灰区对齐** | Stage 2 `local_probe_samples.json` 与 `local_probe_vectors.npz` 提供共享权重池化后的局部正负样本。按原图文件字节 SHA-256 分组做五折逻辑回归；每个样本使用未见过该组的模型生成折外分数。复核区 `[0.40,0.60]` 按分数升序；缺陷对照按类别选取分数 `>0.60` 的前 3 张，不足 3 张则按实际数量展示；OK 对照从复核区以外固定种子随机抽取同等数量，优先选不同原图。 | **已接入**。`guidance_gray_zone.json` 和 `02_gray_zone.html`；分数未经概率校准，不自动改标。 |
 | **3：粗标／多点／边界错位** | 用 Stage 0 实例原图和 Polygon、Stage 1 对照元数据；从 Stage 2 `instance_anomaly_metrics.json` 取粗标/多点或边界错位的并集。按 `max(低异常比例, 外环均值−内环均值, min(高异常连通域数/3, 1))` 降序。 | **已接入**。`guidance_mask_quality.json` 和 `03_mask_quality.html`；同一实例多条规则只计一次。 |
 | **4：Proto 风险 × 视觉证据** | 以 Stage 0 `instances.json` 的 Proto 风险原因筛选、`risk.score` 排序；按 `source_size` 和 `polygon_points` 重绘原 Mask 与恢复 Mask；Stage 1 等级、Stage 2 视觉强/弱仅作补充，缺少视觉证据仍保留 Proto 候选。 | **已接入**。`guidance_proto_visual_joint.json` 和 `04_proto.html`；不以视觉信号强弱改变 Proto 判定。 |
 
 ## 如何追溯一张审查卡
 
 1. **实例卡（图集 1、3、4）**：用 `instance_id` 查 `outputs/artifacts/guidance/evidence_index.json`。该索引把三阶段记录组成 `stage0`、`stage1`、`stage2` 三段；缺失段为 `null`。新版生成时校验重复 ID 及跨阶段的图片/类别、Polygon 和簇参考一致性。
-2. **灰区样本（图集 2）**：按 `image_path` 定位原图，按 `query_tile` 定位局部，`instance_id` 指向生成这一正负样本对的实例；两条样本以各自原图内容归组。页面只展示局部图、缺陷分数、来源类型和文件名；配对信息留在 JSON 中。
+2. **灰区样本（图集 2）**：按 `image_path` 定位原图，按 `query_tile` 定位局部，`instance_id` 指向生成这一正负样本对的实例；两条样本以各自原图文件哈希归组。页面只展示局部图、缺陷分数、来源类型和文件名；配对信息留在 JSON 中。
 3. **看证据来源**：图集 1/3 的热图从 Stage 2 已发布面板复用，未发布或无法对齐时不补算；右侧中位数 OK Tile 是实图对照，不是全部参考中的唯一计分对象。图集 4 的 PNG 是几何模拟渲染，不是模型预测。
 4. **区分数量和范围**：Guidance 的 `summary.json` 给出全量候选数；`--top-n` 只限制显示。图集间可出现同一实例，不能把跨页计数相加成错误总数。机器产物为 JSON/NPZ，人工产物为 HTML/SVG/PNG；没有 CSV，也不写回标注。
 
-报告入口：`outputs/reports/guidance/index.html`。
+报告入口：[Guidance 总览](../../outputs/reports/guidance/index.html)（运行生成后可打开）。各图集的筛选和人工复核方法见[图集复核指南](../architecture/guidance.md)。

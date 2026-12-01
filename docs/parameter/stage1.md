@@ -29,6 +29,20 @@
 4. **按位置比较**：实例取原图紧致 BBox 中心 `(cx,cy)`，归一化为 `(u,v)=(cx/W,cy/H)`。每张同簇 OK Bank 图在 `(u×W_ok,v×H_ok)` 裁 `448×448`，边缘用反射填充，不在周围搜索其他框。每对 Tile 的距离为 `1 − cosine(CLS_query, CLS_OK)`，实例主分数取所有同簇参考距离的均值。
 5. **按簇标定**：Audit 图在固定 `3×3` 归一化位置网格上取 Tile，以相同规则与 Bank 比较。每个 Audit 位置贡献一个参考距离均值。默认 `low = P95`，`high = P99.5 × 1.2`；实例距离 `> high` 为 `high`，否则 `> low` 为 `warning`，其余为 `normal`。详见 [`configs/stage1.json`](../../configs/stage1.json)。
 
+## 运行参数与默认值
+
+以下键来自 [`configs/stage1.json`](../../configs/stage1.json)，可通过 `--config` 指定其他文件。
+
+| 配置键 | 默认值 | 作用 |
+|---|---|---|
+| `feature.model_name` / `input_size` | `dinov2_vitb14_reg` / `448` | 模型及其输入边长；整图 CLS 用于归簇，局部 CLS 用于同位置比较。 |
+| `feature.batch_size` / `device` | `32` / `auto` | 推理批大小；`auto` 优先用 CUDA，不可用时用 CPU。 |
+| `ok_split.audit_fraction` / `seed` | `0.2` / `20261125` | 簇内 Audit 切分比例与复现种子；每簇切分使用种子加簇 ID。 |
+| `clustering.min_cluster_size` / `max_k` | `8` / `10` | 约束自适应分簇搜索，不代表固定分为 10 簇。 |
+| `tiles.size` / `calibration.grid_size` | `448` / `3` | 原图局部裁剪边长与 Audit 网格边长；默认每张 Audit 图采 9 个位置。 |
+| `thresholds.warning_percentile` / `high_percentile` / `high_multiplier` | `95` / `99.5` / `1.2` | 作用于各簇的 Audit Tile **CLS 多参考距离均值**；不是最近邻距离，也不是 Patch 阈值。 |
+| `reports.top_n` | `100` | 仅用于报告展示，可由 `--top-n` 覆盖。 |
+
 ## 持久化产物与使用方式
 
 默认机器目录：`outputs/artifacts/stage1/`。
@@ -55,7 +69,13 @@
 | `median_ok_tile` | 对参考按距离升序后取下标 `K//2` 对应的真实裁剪（偶数时取较靠后的中间项）。含参考图路径、裁剪框、归一化中心。偶数时可能不等于数值 `distance_median`，后者取两个中间距离的均值。只用于展示，不单独决定 Stage 1 或 2 分数。 |
 | `low_threshold`、`high_threshold`、`stage1_risk` | 所属簇 CLS 阈值及距离等级。`normal` 只表示整个上下文较接近 OK，不能排除局部缺陷；`high` 可能是背景或场景偏差，不证实缺陷。 |
 
-## 运行示例与图集关系
+## 运行方式与图集关系
+
+```bash
+python scripts/run_stage1.py --input-dir data --config configs/stage1.json
+```
+
+入口从原图和标注重算 Stage 0 几何，不读取 Stage 0 的落盘 JSON。可用 `--top-n` 覆盖 `reports.top_n`，用 `--artifact-dir` 和 `--report-dir` 分别指定产物目录与报告目录。
 
 当前落盘示例：227 个 OK 文件 → 114 个哈希组；簇 0 有 29 Bank / 7 Audit，簇 1 有 62 Bank / 16 Audit。簇 0 的 CLS 阈值约 `0.2405 / 0.3204`，簇 1 约 `0.2727 / 0.4624`。这是该次数据分布的结果，不是固定参数。
 

@@ -18,7 +18,7 @@ from src.geometry.polygons import rasterize_polygon
 from src.geometry.proto_simulator import simulate_proto
 
 
-def write_guidance_135(records: list[dict[str, Any]], stage1_queries: list[dict[str, Any]], stage2_metrics: list[dict[str, Any]], report_dir: Path, artifact_dir: Path, top_n: int, *, image_root: Path = Path('.'), stage2_report_dir: Path | None = None, probe: dict | None = None) -> dict[str, Any]:
+def write_guidance_135(records: list[dict[str, Any]], stage1_queries: list[dict[str, Any]], stage2_metrics: list[dict[str, Any]], report_dir: Path, artifact_dir: Path, top_n: int, *, image_root: Path = Path('.'), stage2_report_dir: Path | None = None, probe: dict | None = None, consistency: dict | None = None) -> dict[str, Any]:
     """只消费已有阶段产物，不重新推理、聚类或搜索 OK Bank。"""
     record_by_id = _index(records, 'Stage 0')
     stage1_by_id = _index(stage1_queries, 'Stage 1')
@@ -56,8 +56,13 @@ def write_guidance_135(records: list[dict[str, Any]], stage1_queries: list[dict[
     if probe is not None:
         _write_json(artifact_dir / 'guidance_gray_zone.json', probe)
     _write_gray(probe, record_by_id, report_dir / '02_gray_zone.html', top_n, image_root)
+    if consistency is not None:
+        _write_json(artifact_dir / 'guidance_same_class.json', consistency)
+    displayed = _write_same_class(consistency, record_by_id, report_dir / '05_same_class.html', top_n, image_root)
     summary = {
         "scope": "instance_only",
+        "same_class_review_candidates": consistency['review_count'] if consistency is not None else None,
+        "same_class_displayed": displayed,
         "gray_zone_candidates": probe['core_count'] if probe is not None else None,
         "instances": len(records),
         "overlabel_candidates": len(overlabel),
@@ -312,12 +317,74 @@ def _write_gray(probe, records, path, top_n, image_root):
     _shell('图集 2：灰区对齐', body, path)
 
 
+def _write_same_class(consistency, records, path, top_n, image_root):
+    title = '图集 5：同类缺陷一致性复核'
+    if consistency is None:
+        _shell(title, '<p>未执行同类排序。</p>', path)
+        return 0
+
+    images = {}
+
+    def panel(item, caption):
+        identifier = item['instance_id']
+        record = records[identifier]
+        if identifier not in images:
+            image = cv2.imread(str(image_root / record['image_path']))
+            x, y, w, h = (item['query_tile'][key] for key in ('x', 'y', 'width', 'height'))
+            crop = image[y:y+h, x:x+w].copy() if image is not None else None
+            url = None
+            if crop is not None and crop.size:
+                points = np.rint(np.asarray(record['polygon_points']) - [x, y]).astype(np.int32)
+                cv2.polylines(crop, [points], True, (0, 255, 255), 2, cv2.LINE_AA)
+                url = _save_image(path.parent / 'samples' / f'same_class_{len(images)}.png', crop)
+            images[identifier] = url
+        return _panel(f'{caption} · {identifier} · {Path(record["image_path"]).name}', images[identifier])
+
+    classes = consistency['classes']
+    # 轮流给各类别分配展示名额；不同类的原始分数不参与全局比较。
+    selected = {item['label']: [] for item in classes}
+    displayed = 0
+    for index in range(max((item['review_count'] for item in classes), default=0)):
+        for item in classes:
+            if index < item['review_count'] and displayed < top_n:
+                selected[item['label']].append(item['ranked'][index])
+                displayed += 1
+        if displayed >= top_n:
+            break
+
+    sections = []
+    for item in classes:
+        label = item['label']
+        heading = (f'<h2>{_esc(label)}</h2><p>可用向量 {item["usable_vectors"]}/{item["instances"]}；'
+                   f'独立文件组 {item["image_groups"]}；复核名额 {item["review_count"]}；展示 {len(selected[label])}。</p>')
+        if item['image_groups'] < consistency['min_image_groups']:
+            sections.append(heading + '<p>同类参考不足，不排序。</p>')
+            continue
+        cards = []
+        for row in selected[label]:
+            record = records[row['instance_id']]
+            visuals = panel(row, '待复核样本') + ''.join(
+                panel(ref, f'同类近邻 {i}｜相似度 {ref["similarity"]:.4f}')
+                for i, ref in enumerate(row['neighbors'][:3], 1)
+            )
+            cards.append(f'<article><h3>{_esc(row["instance_id"])}</h3>'
+                         f'<p>同类一致性 {row["score"]:.4f}｜低分排名 {row["rank"]}/{len(item["ranked"])}｜'
+                         f'可比较图组 {row["reference_groups"]}｜Stage 0 综合风险 {_esc(record["risk"]["level"])}｜'
+                         f'Proto IoU {record["proto"]["iou_proto"]:.3f}</p><div class="panels same-class">{visuals}</div></article>')
+        sections.append(heading + ''.join(cards))
+    intro = f'<p>取同类缺陷对比，按分数排序，共 {consistency["review_count"]} 个复核名额，展示 {displayed} 个。</p>'
+    style = '<style>.same-class{grid-template-columns:repeat(4,minmax(0,1fr))}@media(max-width:900px){.same-class{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:560px){.same-class{grid-template-columns:1fr}}</style>'
+    _shell(title, style + intro + ''.join(sections), path)
+    return displayed
+
+
 def _write_index(summary: dict[str, Any], path: Path) -> None:
     gray = summary['gray_zone_candidates']
     rows = [('01_overlabel.html', '图集 1：疑似过标 / 虚标', summary['overlabel_candidates']),
             ('02_gray_zone.html', '图集 2：灰区对齐', gray if gray is not None else '未执行'),
             ('03_mask_quality.html', '图集 3：粗标 / 多点 / 错位', summary['mask_quality_candidates']),
-            ('04_proto.html', '图集 4：Proto 风险 × 视觉证据', summary['proto_visual_joint_candidates'])]
+            ('04_proto.html', '图集 4：Proto 风险 × 视觉证据', summary['proto_visual_joint_candidates']),
+            ('05_same_class.html', '图集 5：同类缺陷一致性复核', summary['same_class_review_candidates'] if summary['same_class_review_candidates'] is not None else '未执行')]
     body = '<table><thead><tr><th>图集</th><th>候选数／状态</th></tr></thead><tbody>' + ''.join(f"<tr><td><a href='{name}'>{title}</a></td><td>{count}</td></tr>" for name, title, count in rows) + '</tbody></table>'
     _shell('标注审查图集', body, path)
 

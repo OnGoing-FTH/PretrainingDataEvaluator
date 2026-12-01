@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import numpy as np
-from src.features.guidance_analysis import grouped_probe, image_groups
+from src.features.guidance_analysis import grouped_probe, image_groups, same_class_consistency
 from src.reports.guidance_report import write_guidance_135
 
 
@@ -41,11 +41,13 @@ def main():
         probe = dict(samples=samples, core_count=sum(r['core_gray'] for r in samples), folds=evidence,
                      core_interval=[.4, .6], defect_comparison_score_above=.6,
                      defect_comparison_limit_per_class=3, ok_comparison_seed=20261125, calibrated=False)
+        records = load('stage0/instances.json')
+        consistency = same_class_consistency(records, samples, vectors, groups)
         summary = write_guidance_135(
-            load('stage0/instances.json'), load('stage1/instance_queries.json'),
+            records, load('stage1/instance_queries.json'),
             load('stage2/instance_anomaly_metrics.json'), args.report_dir,
             args.artifact_root / 'guidance', args.top_n,
-            image_root=ROOT, stage2_report_dir=args.stage2_report_dir, probe=probe,
+            image_root=ROOT, stage2_report_dir=args.stage2_report_dir, probe=probe, consistency=consistency,
         )
     except (OSError, ValueError, KeyError) as exc:
         parser.exit(1, f'Guidance: {exc}\n')

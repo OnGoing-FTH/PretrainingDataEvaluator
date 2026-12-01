@@ -7,7 +7,7 @@
 1. **Stage 0：几何与 Proto 预检。** 解析实例 Polygon，计算几何并模拟 `832×832 → 208×208 → 832×832` 掩膜留存。
 2. **Stage 1：正常参考域。** OK 图按内容去重，整图 Letterbox-448 的 CLS 用于 OK 分簇和含标注图的簇指派。簇内 Bank/Audit 隔离；在原图裁局部 Tile，用同簇同位置的全部 Bank 参考标定和判断。整图 CLS 不单独导出；中位数 OK Tile 仅供查看。
 3. **Stage 2：实例 Patch 审查。** 在独立 Audit 的固定局部位置标定簇级 Patch 阈值；对已有实例做局部 Patch 比较与 Polygon 内外统计，并导出灰区探针所需的局部正负样本特征。只运行实例流程。
-4. **Guidance：标注审查图集。** 疑似虚标、折外灰区、粗标／多点／错位、Proto 留存风险。
+4. **Guidance：标注审查图集。** 疑似虚标、折外灰区、粗标／多点／错位、Proto 留存风险、同类缺陷一致性。
 
 ## 运行
 
@@ -15,6 +15,16 @@
 source /home/fth/miniconda3/bin/activate
 conda activate py11
 python -m pip install -r configs/guidance-requirements.txt
+python scripts/run_batch.py "/path/to/数据集A" "/path/to/数据集B" --top-n 100
+```
+
+传一个目录也可以。脚本逐个运行 Stage 0–2 和 Guidance，每次在 `outputs/runs/` 下新建批次目录（可用 `--output-root` 改位置）；每个数据集的 `artifacts/` 和 `reports/` 独立保存，无需清空旧输出。批次结束时终端打印总览 `index.html`，旁边的 `summary.json` 记录结果。某个数据集失败时跳过它的后续阶段、继续处理其他目录；只要有失败，最终退出码为 `1`。
+
+### 手动运行各阶段
+
+需要单独调试阶段时，也可使用原有入口：
+
+```bash
 python scripts/run_stage0.py --input-dir data
 python scripts/run_stage1.py --input-dir data
 python scripts/run_stage2.py --input-dir data

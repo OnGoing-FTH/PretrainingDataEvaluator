@@ -11,7 +11,7 @@ def test_empty_guidance_publishes_only_current_pages(tmp_path):
     result = write_guidance_135([], [], [], tmp_path, tmp_path, 100)
     assert result['instances'] == 0
     assert {p.name for p in tmp_path.glob('*.html')} == {
-        'index.html', '01_overlabel.html', '02_gray_zone.html', '03_mask_quality.html', '04_proto.html',
+        'index.html', '01_overlabel.html', '02_gray_zone.html', '03_mask_quality.html', '04_proto.html', '05_same_class.html',
     }
     index = (tmp_path / 'index.html').read_text(encoding='utf-8')
     assert '疑似漏标' not in index
@@ -52,8 +52,19 @@ def test_joint_rules_and_gallery_limits(tmp_path):
                                               core_gray=False, query_tile=tile, image_path='source.png'),
                                          dict(instance_id='fixed:2', target=1, probability=.55,
                                               core_gray=True, query_tile=tile, image_path='source.png')]}
+    consistency = dict(k=5, min_image_groups=25, review_fraction=.1, review_count=1, classes=[
+        dict(label='样本', usable_vectors=25, instances=25, image_groups=25, review_count=1,
+             ranked=[dict(instance_id='fixed:2', query_tile=tile, rank=1, score=.3, reference_groups=24,
+                          neighbors=[dict(instance_id='fixed:0', query_tile=tile, similarity=.4)])]),
+    ])
     summary = write_guidance_135(records, queries, metrics[::-1], report, artifacts, 2,
-                                 image_root=tmp_path, stage2_report_dir=source_report, probe=probe)
+                                 image_root=tmp_path, stage2_report_dir=source_report, probe=probe,
+                                 consistency=consistency)
+    same_class = (report / '05_same_class.html').read_text(encoding='utf-8')
+    assert '同类近邻 1｜相似度 0.4000' in same_class and 'Proto IoU 0.300' in same_class
+    assert (report / 'samples/same_class_0.png').is_file()
+    assert summary['same_class_review_candidates'] == summary['same_class_displayed'] == 1
+    assert json.loads((artifacts / 'guidance_same_class.json').read_text()) == consistency
     gray = (report / '02_gray_zone.html').read_text(encoding='utf-8')
     assert '缺陷分数：0.4095' in gray
     assert '原始 OK 图复核' in gray and '原始缺陷图复核' in gray

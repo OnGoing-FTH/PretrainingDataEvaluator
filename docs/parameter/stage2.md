@@ -42,7 +42,7 @@ python scripts/run_stage2.py --input-dir data --config configs/stage2.json
 | `stage1_reference_metadata.json` | `bank_by_cluster`、`audit_by_cluster` 追溯参考名单；`local_calibration_centers` 记录 Audit 局部采样点。 |
 | `stage2_summary.json` | 记录模型、实例范围、簇级阈值、各预警规则命中数和探针样本数。`sample_count` 是 Patch 数，不是独立图片数。多个实例规则可重叠。 |
 | `instance_anomaly_metrics.json` | 每个 Polygon 一条记录，含簇、位置、有效裁剪框、带反射填充的虚拟原点、多参考数量、阈值、指标和规则。凭 `instance_id` 关联图集。 |
-| `local_probe_samples.json` + `local_probe_vectors.npz` | 按行配对的来源与特征。实例 Patch 为正样本，轮流选同簇独立 Audit 图的同位置 Patch 为负样本；将 Polygon 投到两片局部图的共同有效范围，面积插值得软权重，池化后 L2 归一化。没有共同支持时跳过该对。`NPZ` 中的 `vectors[i]` 对应 JSON 第 `i` 条：`target=1` 代表已标缺陷局部，`target=0` 代表 Audit 局部；`instance_id` 标识配对来源，`image_path` 和 `query_tile` 标识各自的实际图像与裁剪位置。它们是图集 2 的实际输入，不是整图 CLS。 |
+| `local_probe_samples.json` + `local_probe_vectors.npz` | 按行配对的来源与特征。实例 Patch 为正样本，轮流选同簇独立 Audit 图的同位置 Patch 为负样本；将 Polygon 投到两片局部图的共同有效范围，面积插值得软权重，池化后 L2 归一化。没有共同支持时跳过该对。`NPZ` 中的 `vectors[i]` 对应 JSON 第 `i` 条：`target=1` 代表已标缺陷局部，`target=0` 代表 Audit 局部；`instance_id` 标识配对来源，`image_path` 和 `query_tile` 标识各自的实际图像与裁剪位置。图集 2 使用两种来源；图集 5 只复用 `target=1` 向量做同类跨图近邻排序。两者都不使用整图 CLS。 |
 
 人工报告在 `outputs/reports/stage2/`；`instance_panels.json` 以实例 ID 索引候选的 Query、热图和展示对照 PNG。热图按簇级阈值设色标，裁剪时扣除填充偏移。原始 Patch 张量、参考均值缓存和数值异常图不长期保存。
 

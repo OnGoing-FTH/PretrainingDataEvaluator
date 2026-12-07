@@ -25,12 +25,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--artifact-dir", type=Path, default=ROOT / "outputs" / "artifacts" / "stage2")
     parser.add_argument("--stage1-artifact-dir", type=Path, default=ROOT / "outputs" / "artifacts" / "stage1", help="新版 Stage 1 的聚类、多参考匹配产物目录")
     parser.add_argument("--top-n", type=int, default=None)
+    parser.add_argument("--weights", type=Path, default=None, help="可选的 DINOv2 backbone 权重；仅加载 backbone，不加载分割头")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    if args.weights:
+        config["feature"]["weights_path"] = str(args.weights.resolve())
     records, _ = run_stage0(args.input_dir, target_size=832, proto_stride=4)
     summary, artifacts = run_stage2(records, config, args.stage1_artifact_dir)
     top_n = args.top_n if args.top_n is not None else config["reports"]["top_n"]

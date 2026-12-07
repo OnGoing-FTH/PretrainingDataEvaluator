@@ -1,6 +1,5 @@
 import json
 from pathlib import Path
-from subprocess import CalledProcessError
 
 from scripts import run_batch
 
@@ -13,20 +12,25 @@ def test_batch_isolates_same_name_inputs_and_continues_after_failure(tmp_path, m
     output_root = tmp_path / 'runs'
     calls = []
 
-    def fake_run(command, *, cwd, check):
-        stage = Path(command[1]).stem
-        flags = dict(zip(command[2::2], command[3::2], strict=True))
+    def fake_run(command, cwd, log_path, min_available_mib):
+        stage = Path(command[2]).stem
+        flags = dict(zip(command[3::2], command[4::2], strict=True))
+        snapshot = json.loads((log_path.parents[1] / 'summary.json').read_text())
+        assert any(row['status'] == 'running' and row['stage'] == stage.removeprefix('run_') for row in snapshot)
+        assert log_path.is_file() and min_available_mib == 3072
         calls.append((stage, flags))
-        assert cwd == run_batch.ROOT and check
+        assert cwd == run_batch.ROOT
         if stage == 'run_stage1' and flags['--input-dir'] == str(datasets[0]):
-            raise CalledProcessError(7, command)
+            return '执行失败（退出码 7）'
         if stage == 'run_guidance':
             report = Path(flags['--report-dir'])
             report.mkdir(parents=True)
             (report / 'index.html').write_text('guidance', encoding='utf-8')
 
-    monkeypatch.setattr(run_batch.subprocess, 'run', fake_run)
-    options = ['--output-root', str(output_root), '--top-n', '42']
+    monkeypatch.setattr(run_batch, 'run_stage', fake_run)
+    weights = tmp_path / 'best.pt'
+    weights.write_bytes(b'weights')
+    options = ['--output-root', str(output_root), '--top-n', '42', '--weights', str(weights)]
     assert run_batch.main([str(datasets[0]), str(missing), str(datasets[1]), *options]) == 1
     batch = next(output_root.iterdir())
     failed, absent, passed = json.loads((batch / 'summary.json').read_text(encoding='utf-8'))
@@ -43,6 +47,7 @@ def test_batch_isolates_same_name_inputs_and_continues_after_failure(tmp_path, m
     assert two['--report-dir'] == guidance['--stage2-report-dir']
     assert Path(one['--artifact-dir']).parent == Path(guidance['--artifact-root'])
     assert all(flags['--top-n'] == '42' for _, flags in calls)
+    assert all(flags.get('--weights') == str(weights) for stage, flags in calls if stage in ('run_stage1', 'run_stage2'))
 
     assert run_batch.main([str(datasets[1]), *options]) == 0
     assert len(list(output_root.iterdir())) == 2 and (batch / passed['report']).is_file()

@@ -12,6 +12,7 @@ import numpy as np
 
 from src.geometry.polygons import rasterize_polygon
 from .dinov2_extractor import DinoV2Extractor, DinoV2Settings, read_bgr
+from .image_cache import ImageCache
 from .instance_anomaly import _measure_mask
 from .ok_bank import crop_centered_tile
 from .paired_patch import build_mean_reference_patch, score_query_against_mean_reference
@@ -38,9 +39,15 @@ def run_stage2(stage0_records: list[dict[str, Any]], config: dict[str, Any], sta
         raise ValueError('Stage 2 needs Bank and Audit images for every OK cluster.')
     bank = {key: sorted(paths) for key, paths in bank.items()}
     audit = {key: sorted(paths) for key, paths in audit.items()}
+    print('Stage 2: loading DINOv2', flush=True)
     extractor = DinoV2Extractor(DinoV2Settings(**config['feature']))
+    stage1_feature = load('stage1_summary.json')['feature_extractor']
+    stage2_feature = extractor.describe()
+    if any(stage1_feature.get(key) != stage2_feature.get(key)
+           for key in ('extractor', 'model_name', 'input_size', 'weights_sha256')):
+        raise ValueError('Stage 1/2 DINOv2 feature settings differ; rerun Stage 1 with the same model and weights as Stage 2.')
     size = config['tiles']['size']
-    read = lru_cache(maxsize=sum(map(len, bank.values())) + sum(map(len, audit.values())) + 4)(lambda path: read_bgr(Path(path)))
+    read = ImageCache(lambda path: read_bgr(Path(path)))
 
     def crop(path, center):
         image = read(path)
@@ -48,16 +55,17 @@ def run_stage2(stage0_records: list[dict[str, Any]], config: dict[str, Any], sta
         tile, bbox = crop_centered_tile(image, cx, cy, size)
         return tile, bbox, (round(cx - size / 2), round(cy - size / 2))
 
-    @lru_cache(maxsize=64)
+    @lru_cache(maxsize=16)
     def reference(cluster, u, v):
-        return build_mean_reference_patch(extractor, [crop(path, {'u': u, 'v': v})[0] for path in bank[cluster]])
+        return build_mean_reference_patch(extractor, (crop(path, {'u': u, 'v': v})[0] for path in bank[cluster]))
 
     grid = config['patch_calibration_grid_size']
     centers = [{'u': round((x + .5) / grid, 8), 'v': round((y + .5) / grid, 8)} for y in range(grid) for x in range(grid)]
     thresholds = {}
     for cluster, paths in audit.items():
         scores = []
-        for center in centers:
+        for index, center in enumerate(centers, 1):
+            print(f'Stage 2 calibration cluster {cluster}: position {index}/{len(centers)} (Bank={len(bank[cluster])}, Audit={len(paths)})', flush=True)
             mean = reference(cluster, center['u'], center['v'])
             for _, patches in extractor.iter_bgr_batches_with_patches(crop(path, center)[0] for path in paths):
                 scores.extend(score_query_against_mean_reference(p, mean).ravel() for p in patches)
@@ -69,6 +77,8 @@ def run_stage2(stage0_records: list[dict[str, Any]], config: dict[str, Any], sta
     cluster_cursor = defaultdict(int)
     rules = config['instance_rules']
     for n, record in enumerate(stage0_records, 1):
+        if n == 1 or n % 25 == 0:
+            print(f'Stage 2 instances: {n}/{len(stage0_records)}', flush=True)
         identifier = record['instance_id']
         one = queries[identifier]
         cluster, center = one['assigned_ok_cluster_id'], one['normalized_center']
@@ -123,8 +133,6 @@ def run_stage2(stage0_records: list[dict[str, Any]], config: dict[str, Any], sta
                             patch_score_metric=METRIC, polygon_points=record['polygon_points'], candidate_types=kinds, **values))
         if set(kinds) & {'suspected_weak_annotation', 'suspected_coarse_or_multiple', 'suspected_boundary_misalignment'}:
             maps[identifier] = anomaly.astype(np.float16)
-        if n % 50 == 0:
-            print(f'Stage 2 instances: {n}/{len(stage0_records)}', flush=True)
     kinds = ('suspected_weak_annotation', 'suspected_coarse_or_multiple', 'suspected_boundary_misalignment', 'strong_visual_anomaly')
     summary = dict(stage='stage2', scope='instance_only', feature_extractor=extractor.describe(),
                    reference_strategy=METRIC, cluster_patch_thresholds=thresholds, instance_count=len(metrics),

@@ -24,12 +24,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--report-dir", type=Path, default=ROOT / "outputs" / "reports" / "stage1")
     parser.add_argument("--artifact-dir", type=Path, default=ROOT / "outputs" / "artifacts" / "stage1")
     parser.add_argument("--top-n", type=int, default=None)
+    parser.add_argument("--weights", type=Path, default=None, help="可选的 DINOv2 backbone 权重；仅加载 backbone，不加载分割头")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
     config = json.loads(args.config.read_text(encoding="utf-8"))
+    if args.weights:
+        config["feature"]["weights_path"] = str(args.weights.resolve())
     stage0_records, _ = run_stage0(args.input_dir, target_size=832, proto_stride=4)
     queries, summary, bank_metadata = run_stage1(args.input_dir, stage0_records, config)
     top_n = args.top_n if args.top_n is not None else config["reports"]["top_n"]

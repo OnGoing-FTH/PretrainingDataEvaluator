@@ -13,6 +13,7 @@ from src.geometry.letterbox import make_letterbox_transform
 
 from .clustering import adaptive_ok_clustering, assign_to_ok_clusters
 from .dinov2_extractor import DinoV2Extractor, DinoV2Settings, read_bgr
+from .image_cache import ImageCache
 from .ok_bank import crop_centered_tile
 from .ok_selection import discover_ok_images, split_ok_images
 from .threshold_calibration import calibrate_thresholds, classify_distance
@@ -20,10 +21,12 @@ from .threshold_calibration import calibrate_thresholds, classify_distance
 
 def run_stage1(input_dir: Path, stage0_records: list[dict[str, Any]], config: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[str, Any], list[dict[str, Any]]]:
     """以 OK 聚类定义视觉域，在簇内同位置进行 Audit 标定和实例评分。"""
+    print('Stage 1: loading DINOv2', flush=True)
     extractor = DinoV2Extractor(DinoV2Settings(**config["feature"]))
     ok_images = discover_ok_images(input_dir)
     ok_groups = _hash_groups(ok_images)
     unique_ok = [paths[0] for _, paths in sorted(ok_groups.items())]
+    print(f'Stage 1: embedding {len(unique_ok)} unique OK images for clustering', flush=True)
     ok_global_vectors = extractor.embed_global_bgr_images(read_bgr(path) for path in unique_ok)
     clustering = config["clustering"]
     labels, centers, clustering_info = adaptive_ok_clustering(ok_global_vectors, clustering["min_cluster_size"], clustering["max_k"], config["ok_split"]["seed"])
@@ -38,9 +41,11 @@ def run_stage1(input_dir: Path, stage0_records: list[dict[str, Any]], config: di
         bank_by_cluster[cluster_id], audit_by_cluster[cluster_id] = bank, audit
         split_details[str(cluster_id)] = {**metadata, "bank_images": len(bank), "audit_images": len(audit)}
 
-    thresholds, audit_scores, bank_metadata = _calibrate_clusters(extractor, bank_by_cluster, audit_by_cluster, config)
+    read = ImageCache(lambda path: read_bgr(Path(path)))
+    thresholds, audit_scores, bank_metadata = _calibrate_clusters(extractor, bank_by_cluster, audit_by_cluster, config, read)
+    print('Stage 1: assigning defect images to OK clusters', flush=True)
     image_assignments = _assign_non_ok_images(stage0_records, extractor, centers)
-    queries = _build_instance_queries(stage0_records, image_assignments, extractor, bank_by_cluster, thresholds, config)
+    queries = _build_instance_queries(stage0_records, image_assignments, extractor, bank_by_cluster, thresholds, config, read)
     summary = {
         "stage": "stage1",
         "ok_selection_rule": "Images whose paired LabelMe JSON contains no valid polygon are treated as OK.",
@@ -66,7 +71,7 @@ def _hash_groups(images: list[Path]) -> dict[str, list[Path]]:
     return dict(groups)
 
 
-def _calibrate_clusters(extractor: DinoV2Extractor, bank_by_cluster: dict[int, list[Path]], audit_by_cluster: dict[int, list[Path]], config: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
+def _calibrate_clusters(extractor: DinoV2Extractor, bank_by_cluster: dict[int, list[Path]], audit_by_cluster: dict[int, list[Path]], config: dict[str, Any], read) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]]]:
     thresholds: dict[str, Any] = {}
     audit_scores: list[dict[str, Any]] = []
     metadata: list[dict[str, Any]] = []
@@ -74,23 +79,18 @@ def _calibrate_clusters(extractor: DinoV2Extractor, bank_by_cluster: dict[int, l
     grid_size = config["calibration"]["grid_size"]
     centers = [{"u": round((index + 0.5) / grid_size, 8), "v": round((row + 0.5) / grid_size, 8)} for row in range(grid_size) for index in range(grid_size)]
     for cluster_id, bank_images in bank_by_cluster.items():
-        bank_cache = {path: read_bgr(path) for path in bank_images}
-        query_tiles: list[np.ndarray] = []
-        pair_tiles: list[np.ndarray] = []
-        pair_owner: list[tuple[int, dict[str, Any]]] = []
-        score_payloads: list[dict[str, Any]] = []
-        for audit_path in audit_by_cluster[cluster_id]:
-            audit_image = read_bgr(audit_path)
-            for center in centers:
-                query_tile, _ = _crop_at_normalized_center(audit_image, center, tile_size)
-                query_index = len(score_payloads)
-                query_tiles.append(query_tile)
-                score_payloads.append({"cluster_id": cluster_id, "audit_image_path": str(audit_path), "normalized_center": center})
-                for bank_path, bank_image in bank_cache.items():
-                    crop, source = _crop_at_normalized_center(bank_image, center, tile_size)
-                    pair_tiles.append(crop)
-                    pair_owner.append((query_index, {"image_path": str(bank_path), **source, "normalized_center": center}))
-        scores, representatives = _score_paired_tiles(extractor, query_tiles, pair_tiles, pair_owner, score_payloads)
+        audits = audit_by_cluster[cluster_id]
+        by_position = []
+        for index, center in enumerate(centers, 1):
+            print(f'Stage 1 calibration cluster {cluster_id}: position {index}/{len(centers)} (Bank={len(bank_images)}, Audit={len(audits)})', flush=True)
+            references, metadata_at_position = _embed_references(extractor, bank_images, center, tile_size, read)
+            queries = extractor.embed_bgr_images(_crop_at_normalized_center(read(path), center, tile_size)[0] for path in audits)
+            by_position.append([
+                _score_reference_vectors(vector, references, metadata_at_position,
+                    {"cluster_id": cluster_id, "audit_image_path": str(path), "normalized_center": center})
+                for path, vector in zip(audits, queries, strict=True)
+            ])
+        scores = [score for row in zip(*by_position) for score in row]
         threshold = calibrate_thresholds(np.asarray([item["distance_mean"] for item in scores]), **config["thresholds"])
         threshold.update({"cluster_id": cluster_id, "bank_images": len(bank_images), "audit_images": len(audit_by_cluster[cluster_id]), "score_metric": "same_cluster_same_position_mean_cosine_distance"})
         thresholds[str(cluster_id)] = threshold
@@ -99,22 +99,24 @@ def _calibrate_clusters(extractor: DinoV2Extractor, bank_by_cluster: dict[int, l
     return thresholds, audit_scores, metadata
 
 
-def _score_paired_tiles(extractor: DinoV2Extractor, query_tiles: list[np.ndarray], paired_tiles: list[np.ndarray], pair_owner: list[tuple[int, dict[str, Any]],], payloads: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    query_vectors = extractor.embed_bgr_images(query_tiles)
-    paired_vectors = extractor.embed_bgr_images(paired_tiles)
-    distances_by_query: dict[int, list[tuple[float, dict[str, Any]]]] = defaultdict(list)
-    for (query_index, meta), vector in zip(pair_owner, paired_vectors):
-        distance = 1.0 - float(np.clip(query_vectors[query_index] @ vector, -1.0, 1.0))
-        distances_by_query[query_index].append((distance, meta))
-    scores, representatives = [], []
-    for index, payload in enumerate(payloads):
-        ordered = sorted(distances_by_query[index], key=lambda item: item[0])
-        values = np.asarray([item[0] for item in ordered])
-        median_item = ordered[len(ordered) // 2]
-        score = {**payload, "distance_mean": round(float(values.mean()), 8), "distance_median": round(float(np.median(values)), 8), "distance_std": round(float(values.std()), 8), "distance_min": round(float(values.min()), 8), "distance_max": round(float(values.max()), 8), "bank_support": len(values), "median_ok_tile": median_item[1]}
-        scores.append(score)
-        representatives.append(median_item[1])
-    return scores, representatives
+def _embed_references(extractor, paths, center, size, read):
+    metadata = []
+
+    def tiles():
+        for path in paths:
+            tile, source = _crop_at_normalized_center(read(path), center, size)
+            metadata.append({"image_path": str(path), **source, "normalized_center": center})
+            yield tile
+
+    return extractor.embed_bgr_images(tiles()), metadata
+
+
+def _score_reference_vectors(query, references, metadata, payload):
+    ordered = sorted(
+        ((1.0 - float(np.clip(query @ vector, -1.0, 1.0)), meta)
+         for vector, meta in zip(references, metadata, strict=True)), key=lambda item: item[0])
+    values = np.asarray([item[0] for item in ordered])
+    return {**payload, "distance_mean": round(float(values.mean()), 8), "distance_median": round(float(np.median(values)), 8), "distance_std": round(float(values.std()), 8), "distance_min": round(float(values.min()), 8), "distance_max": round(float(values.max()), 8), "bank_support": len(values), "median_ok_tile": ordered[len(ordered) // 2][1]}
 
 
 def _assign_non_ok_images(records: list[dict[str, Any]], extractor: DinoV2Extractor, centers: np.ndarray) -> dict[str, dict[str, Any]]:
@@ -124,29 +126,23 @@ def _assign_non_ok_images(records: list[dict[str, Any]], extractor: DinoV2Extrac
     return {path: {"assigned_ok_cluster_id": int(cluster), "distance_to_cluster_centroid": round(float(distance), 8), "second_cluster_distance": round(float(second_distance), 8), "cluster_assignment_ambiguous": bool(not np.isnan(second_distance) and second_distance - distance < 0.02)} for path, cluster, distance, second_distance in zip(image_paths, assigned, nearest, second)}
 
 
-def _build_instance_queries(records: list[dict[str, Any]], assignments: dict[str, dict[str, Any]], extractor: DinoV2Extractor, bank_by_cluster: dict[int, list[Path]], thresholds: dict[str, Any], config: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_instance_queries(records: list[dict[str, Any]], assignments: dict[str, dict[str, Any]], extractor: DinoV2Extractor, bank_by_cluster: dict[int, list[Path]], thresholds: dict[str, Any], config: dict[str, Any], read) -> list[dict[str, Any]]:
     tile_size = config["tiles"]["size"]
-    bank_cache = {path: read_bgr(path) for paths in bank_by_cluster.values() for path in paths}
-    query_tiles, payloads, paired_tiles, pair_owner = [], [], [], []
-    for record in records:
-        image = read_bgr(Path(record["image_path"]))
+    results = []
+    for index, record in enumerate(records, 1):
+        if index == 1 or index % 25 == 0:
+            print(f'Stage 1 instances: {index}/{len(records)}', flush=True)
+        image = read(Path(record["image_path"]))
         height, width = image.shape[:2]
         x1, y1, x2, y2 = record["geometry"]["bbox_xyxy"]
         center_x, center_y = (x1 + x2) / 2, (y1 + y2) / 2
         query_tile, query_source = crop_centered_tile(image, center_x, center_y, tile_size)
         center = _normalized_center(center_x, center_y, width, height)
         assignment = assignments[record["image_path"]]
-        payload_index = len(payloads)
-        payloads.append({"record": record, "query_tile": query_source, "normalized_center": center, **assignment})
-        query_tiles.append(query_tile)
-        for bank_path in bank_by_cluster[assignment["assigned_ok_cluster_id"]]:
-            crop, source = _crop_at_normalized_center(bank_cache[bank_path], center, tile_size)
-            paired_tiles.append(crop)
-            pair_owner.append((payload_index, {"image_path": str(bank_path), **source, "normalized_center": center}))
-    scores, _ = _score_paired_tiles(extractor, query_tiles, paired_tiles, pair_owner, payloads)
-    results = []
-    for score in scores:
-        record = score.pop("record")
+        vector = extractor.embed_bgr_images([query_tile])[0]
+        references, metadata = _embed_references(extractor, bank_by_cluster[assignment["assigned_ok_cluster_id"]], center, tile_size, read)
+        score = _score_reference_vectors(vector, references, metadata,
+            {"query_tile": query_source, "normalized_center": center, **assignment})
         threshold = thresholds[str(score["assigned_ok_cluster_id"])]
         transform = make_letterbox_transform(record["source_size"]["width"], record["source_size"]["height"], record["letterbox"]["target_size"])
         x1, y1, x2, y2 = record["geometry"]["bbox_xyxy"]

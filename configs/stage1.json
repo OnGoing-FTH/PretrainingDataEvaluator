@@ -1,6 +1,6 @@
 {
   "ok_split": {"audit_fraction": 0.2, "seed": 20261125},
-  "feature": {"model_name": "dinov2_vitb14_reg", "input_size": 448, "batch_size": 32, "device": "auto"},
+  "feature": {"model_name": "dinov2_vitb14_reg", "input_size": 448, "batch_size": 32, "device": "auto", "weights_path": "best_merged.pt"},
   "clustering": {"min_cluster_size": 8, "max_k": 10},
   "calibration": {"grid_size": 3},
   "tiles": {"size": 448},

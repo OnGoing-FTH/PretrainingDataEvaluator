@@ -3,7 +3,8 @@
     "model_name": "dinov2_vitb14_reg",
     "input_size": 448,
     "batch_size": 32,
-    "device": "auto"
+    "device": "auto",
+    "weights_path": "best_merged.pt"
   },
   "tiles": {
     "size": 448

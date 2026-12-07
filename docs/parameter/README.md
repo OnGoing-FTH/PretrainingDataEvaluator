@@ -30,7 +30,7 @@
 python scripts/run_batch.py "/path/to/数据集A" "/path/to/数据集B"
 ```
 
-每个目录独立运行并保留结果。默认写入 `outputs/runs/<批次>/<序号-目录名>/`；批次总览是 `outputs/runs/<批次>/index.html`。`--output-root` 可指定批次根目录；`--top-n`（默认 100）只限制展示。某个数据集失败不阻断后续数据集。
+每个目录独立运行并保留结果。默认写入 `outputs/runs/<批次>/<序号-目录名>/`；批次总览是 `outputs/runs/<批次>/index.html`。`--output-root` 可指定批次根目录；`--top-n`（默认 100）只限制展示。某个数据集失败不阻断后续数据集。批次总览启动即生成，显示最后记录的阶段；数据集子目录中的 `run.log` 保存标准输出、错误及周期性内存采样。Linux/WSL 默认在可用内存低于 3072 MiB 时停止当前阶段；可用 `--min-available-mib` 调整（`0` 关闭）。直接运行单阶段脚本没有批次监控。Stage 1/2 默认使用项目根目录的 `best_merged.pt`；批量入口的 `--weights` 会同时覆盖两个阶段。程序只载入 `model.backbone.*`，忽略分割头；将两个阶段的 `feature.weights_path` 设为 `null` 可恢复官方模型。若更换权重，必须重新生成 Stage 1/2 和 Guidance 产物。
 
 如需单独调试各阶段，在已激活项目 Python 环境后运行：
 
